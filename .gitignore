@@ -1,3 +1,7 @@
 .env
 .tokens.json
 backup/
+.venv/
+.logrotate.state
+backup.log
+backup.log.*

@@ -15,6 +15,7 @@ load_dotenv()
 
 CLIENT_ID = os.environ.get("STRAVA_CLIENT_ID", "")
 CLIENT_SECRET = os.environ.get("STRAVA_CLIENT_SECRET", "")
+HEALTHCHECK_URL = os.environ.get("HEALTHCHECK_URL", "")
 REDIRECT_PORT = 8080
 REDIRECT_URI = f"http://localhost:{REDIRECT_PORT}/callback"
 TOKEN_FILE = Path(".tokens.json")
@@ -106,18 +107,24 @@ class StravaClient:
         self.session.headers["Authorization"] = f"Bearer {access_token}"
 
     def get(self, path, **params):
-        time.sleep(REQUEST_DELAY)
-        resp = self.session.get(f"{API_BASE}{path}", params=params or None)
+        transient_retries = 0
+        while True:
+            time.sleep(REQUEST_DELAY)
+            resp = self.session.get(f"{API_BASE}{path}", params=params or None)
 
-        if resp.status_code == 429:
-            limit_reset = resp.headers.get("X-RateLimit-Reset")
-            wait = max(int(limit_reset) - time.time(), 60) if limit_reset else 900
-            print(f"  Rate limited — waiting {wait:.0f}s...")
-            time.sleep(wait)
-            return self.get(path, **params)
+            if resp.status_code == 429:
+                print("  Rate limited — exiting; cron will resume in the next window.")
+                raise SystemExit(0)
 
-        resp.raise_for_status()
-        return resp.json()
+            if 500 <= resp.status_code < 600 and transient_retries < 5:
+                wait = 2 ** transient_retries * 10
+                print(f"  HTTP {resp.status_code} — retrying in {wait}s...")
+                time.sleep(wait)
+                transient_retries += 1
+                continue
+
+            resp.raise_for_status()
+            return resp.json()
 
     def get_all(self, path, **params):
         page = 1
@@ -169,11 +176,19 @@ def backup_starred_segments(client):
     print(f"  {len(segments)} segments")
 
 
+ACTIVITIES_LIST_TTL = 12 * 3600
+
+
 def backup_activities(client):
-    print("Activities list...")
-    activities = list(client.get_all("/athlete/activities"))
-    save(BACKUP_DIR / "activities_list.json", activities)
-    print(f"  {len(activities)} activities found\n")
+    list_path = BACKUP_DIR / "activities_list.json"
+    if list_path.exists() and time.time() - list_path.stat().st_mtime < ACTIVITIES_LIST_TTL:
+        activities = json.loads(list_path.read_text())
+        print(f"Activities list (cached, {len(activities)} activities)")
+    else:
+        print("Activities list...")
+        activities = list(client.get_all("/athlete/activities"))
+        save(list_path, activities)
+        print(f"  {len(activities)} activities found\n")
 
     act_dir = BACKUP_DIR / "activities"
     streams_dir = BACKUP_DIR / "streams"
@@ -210,19 +225,35 @@ def backup_activities(client):
                     raise
 
 
+def healthcheck(suffix=""):
+    if not HEALTHCHECK_URL:
+        return
+    try:
+        requests.get(f"{HEALTHCHECK_URL}{suffix}", timeout=10)
+    except requests.RequestException:
+        pass
+
+
 def main():
     BACKUP_DIR.mkdir(exist_ok=True)
+    healthcheck("/start")
+    try:
+        tokens = get_tokens()
+        client = StravaClient(tokens["access_token"])
 
-    tokens = get_tokens()
-    client = StravaClient(tokens["access_token"])
-
-    athlete = backup_athlete(client)
-    backup_gear(client, athlete)
-    backup_starred_segments(client)
-    backup_routes(client, athlete["id"])
-    backup_activities(client)
-
-    print(f"\nDone. Data saved to {BACKUP_DIR}/")
+        athlete = backup_athlete(client)
+        backup_gear(client, athlete)
+        backup_starred_segments(client)
+        backup_routes(client, athlete["id"])
+        backup_activities(client)
+        print(f"\nDone. Data saved to {BACKUP_DIR}/")
+    except SystemExit as e:
+        healthcheck() if e.code == 0 else healthcheck("/fail")
+        raise
+    except Exception:
+        healthcheck("/fail")
+        raise
+    healthcheck()
 
 
 if __name__ == "__main__":
