@@ -65,6 +65,6 @@ Set `HEALTHCHECK_URL` in `.env` to a [healthchecks.io](https://healthchecks.io) 
 
 - ping `<url>/start` when a run begins
 - ping `<url>` on clean exit (including exit-on-rate-limit)
-- ping `<url>/fail` on any exception
+- ping `<url>/fail` on any exception, including when the API application is Inactive (see [Prerequisites](#prerequisites)) — so you're alerted rather than assuming the backup succeeded
 
 If `HEALTHCHECK_URL` is unset, monitoring is silently skipped.
