@@ -24,6 +24,13 @@ The script is designed for unattended scheduling: on hitting Strava's rate limit
 1. Create a Strava API application at [strava.com/settings/api](https://www.strava.com/settings/api)
 2. Set the **Authorization Callback Domain** to `localhost`
 
+> **Active Strava subscription required.** Since **2026-06-30**, Strava's Standard-tier
+> API access requires the app owner to hold an active Strava subscription. Without one,
+> your API application is flagged **Inactive** and every request returns `403 Forbidden`
+> (`errors: [{ field: "Status", code: "Inactive" }]`) — no code or re-auth can work around it.
+> If the script exits reporting an Inactive app, reactivate it at
+> [strava.com/settings/api](https://www.strava.com/settings/api); your saved tokens keep working once it's Active again.
+
 ## Setup
 
 ```bash
