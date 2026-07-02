@@ -123,6 +123,14 @@ class StravaClient:
                 transient_retries += 1
                 continue
 
+            if not resp.ok:
+                # Surface the body — a Strava JSON 403 means a scope/auth problem
+                # (re-authorize), while an HTML/CloudFront 403 is infra-level and
+                # usually transient (retry from a different IP or later).
+                print(f"  HTTP {resp.status_code} for {path}")
+                print(f"  Content-Type: {resp.headers.get('Content-Type', '?')}")
+                print(f"  Body: {resp.text[:500]}")
+
             resp.raise_for_status()
             return resp.json()
 
