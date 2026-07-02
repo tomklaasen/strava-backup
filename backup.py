@@ -101,6 +101,15 @@ def get_tokens():
     return _oauth_flow()
 
 
+def _is_inactive_app(resp):
+    """True if a 403 body reports the API application itself as Inactive."""
+    try:
+        errors = resp.json().get("errors", [])
+    except ValueError:
+        return False
+    return any(e.get("field") == "Status" and e.get("code") == "Inactive" for e in errors)
+
+
 class StravaClient:
     def __init__(self, access_token):
         self.session = requests.Session()
@@ -115,6 +124,15 @@ class StravaClient:
             if resp.status_code == 429:
                 print("  Rate limited — exiting; cron will resume in the next window.")
                 raise SystemExit(0)
+
+            if resp.status_code == 403 and _is_inactive_app(resp):
+                raise SystemExit(
+                    "  Your Strava API application is Inactive, so all requests are refused.\n"
+                    "  Since 2026-06-30, Standard-tier API access requires the app owner to hold\n"
+                    "  an active Strava subscription. Check and reactivate the app at:\n"
+                    "    https://www.strava.com/settings/api\n"
+                    "  Once it's Active again, rerun this script — your saved tokens still work."
+                )
 
             if 500 <= resp.status_code < 600 and transient_retries < 5:
                 wait = 2 ** transient_retries * 10
